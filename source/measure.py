@@ -40,6 +40,8 @@ QUIET_LEVEL = -40.0
 LOW_SNR = 30.0
 COINIT_MULTITHREADED = 0x0
 LIST_TIMEOUT = 5.0
+DEFAULT_SETTINGS = {'input': None, 'input_name': '', 'channel': 0, 'play': 'both',
+                    'level': -24.0, 'calibration': None, 'calibration_file': ''}
 
 
 def make_sweep(level, seconds=SWEEP_SECONDS, rate=RATE):
@@ -81,7 +83,7 @@ def get_response(impulse, rate=RATE):
 
 
 def get_levels(recorded, rate=RATE):
-    # peak of the whole take and the noise before the sweep, in dBFS
+    # dBFS; the noise is what came in before the sweep
     noise = recorded[:int(PREROLL * rate * 0.8)]
     peak = float(numpy.max(numpy.abs(recorded))) if len(recorded) else 0.0
     rms = float(numpy.sqrt(numpy.mean(noise ** 2))) if len(noise) else 0.0
@@ -190,8 +192,10 @@ class Sweep(threading.Thread):
 
     def measure(self, soundcard):
         speaker = self.find_speaker(soundcard)
-        microphone = soundcard.get_microphone(self.microphone) if self.microphone else \
-            soundcard.default_microphone()
+        if self.microphone:
+            microphone = soundcard.get_microphone(self.microphone)
+        else:
+            microphone = soundcard.default_microphone()
         sweep, inverse = make_sweep(self.level)
         signal = numpy.zeros((len(sweep), 2), dtype='float32')
         if self.play in ('both', 'left'):

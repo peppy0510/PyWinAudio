@@ -46,6 +46,8 @@ from rackui import get_hz_text
 from rackui import get_short_hz
 from rackui import mix
 from rackui import set_font
+from utilities import get_ink_span
+from utilities import round_half_up
 
 
 # EAR + INSET is the left edge; the old names stay, summing to PAD
@@ -377,16 +379,21 @@ class EqScreen(Control):
         gc.ResetClip()
 
         selected = self.unit.data.get('selected', 0)
+        font = get_font(7, bold=True)
         for index, item in enumerate(bands):
             x, y = self.get_node(item)
+            # on a pixel centre: text snaps to whole pixels and slid left of a fractional ring
+            x, y = math.floor(x) + 0.5, math.floor(y) + 0.5
             lit = index == selected
             radius = 7 if lit else 5.5
             colour = accent if item.get('on', True) else RACK['faint']
             gc.SetPen(get_pen(gc, '#ffffff' if lit else colour, 1.5))
             gc.SetBrush(wx.Brush(wx.Colour(colour if lit else RACK['lcd'])))
             gc.DrawEllipse(x - radius, y - radius, radius * 2, radius * 2)
-            draw_text(gc, str(index + 1), x, y - 6, 7, RACK['lcd'] if lit else colour,
-                      bold=True, align='center')
+            label = str(index + 1)
+            left, right = get_ink_span(font, label)
+            draw_text(gc, label, round_half_up(x - (left + right + 1) / 2), y - 6, 7,
+                      RACK['lcd'] if lit else colour, bold=True)
 
     def draw_grid(self, gc):
         draw_lcd(gc, self.rect)
@@ -1326,9 +1333,10 @@ class CorrectionScreen(EqScreen):
                   align='right')
 
     def draw_legend(self, gc, inner, accent, measured):
-        items = [('MEASURED', self.MEASURED), ('TARGET', self.TARGET),
-                 ('CORRECTION', accent), ('RESULT', self.RESULT)] if measured else \
-            [('CORRECTION', accent)]
+        items = [('CORRECTION', accent)]
+        if measured:
+            items = [('MEASURED', self.MEASURED), ('TARGET', self.TARGET),
+                     ('CORRECTION', accent), ('RESULT', self.RESULT)]
         x, y = inner.x + inner.width - 6, inner.y + 4
         set_font(gc, 7, RACK['lcd_text'])
         for label, colour in reversed(items):
@@ -1349,10 +1357,6 @@ class ProfileSegment(Segment):
         index = self.get_index(point)
         if index >= 0:
             self.unit.rename_profile(index)
-
-
-MEASURE_SETTINGS = {'input': None, 'input_name': '', 'channel': 0, 'play': 'both',
-                    'level': -24.0, 'calibration': None, 'calibration_file': ''}
 
 
 class CorrectionUnit(Unit):
@@ -1561,10 +1565,10 @@ class CorrectionUnit(Unit):
         self.changed()
 
     def get_settings(self):
-        return self.data.setdefault('measure', dict(MEASURE_SETTINGS))
+        return self.data.setdefault('measure', dict(measure.DEFAULT_SETTINGS))
 
     def get_setting(self, key):
-        return self.get_settings().get(key, MEASURE_SETTINGS[key])
+        return self.get_settings().get(key, measure.DEFAULT_SETTINGS[key])
 
     def put_setting(self, key, value):
         self.get_settings()[key] = value
@@ -1667,8 +1671,8 @@ class CorrectionUnit(Unit):
             self.set_status(error, True)
             return
         session['takes'].append((take['grid'], take['levels']))
-        text = f'Position {len(session["takes"])}: peak {take["peak"]:.0f} dBFS, ' \
-               f'noise {take["noise"]:.0f} dBFS'
+        text = (f'Position {len(session["takes"])}: peak {take["peak"]:.0f} dBFS, '
+                f'noise {take["noise"]:.0f} dBFS')
         if take['warning']:
             text = f'{text}. {take["warning"]}'
         self.set_status(text, bool(take['warning']))
