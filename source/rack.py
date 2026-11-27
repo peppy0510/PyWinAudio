@@ -7,6 +7,7 @@ email: peppy0510@hotmail.com
 '''
 
 
+import correction
 import dsp
 import eapo
 import math
@@ -309,6 +310,7 @@ class RackView(Canvas):
         self.thumb = None
         self.thumb_drag = None
         self.boost = None
+        self.device = None
         self.confirm = None
         self.meter_boxes = []
         self.bottom_space = 0
@@ -344,7 +346,8 @@ class RackView(Canvas):
 
     def get_peak_boost(self):
         if self.boost is None:
-            self.boost = dsp.get_peak_boost([unit.data for unit in self.units])
+            self.device = correction.get_default_guid()
+            self.boost = dsp.get_peak_boost([unit.data for unit in self.units], self.device)
         return self.boost
 
     def get_preamp(self):
@@ -453,6 +456,11 @@ class RackView(Canvas):
             return
         if self.IsShownOnScreen() and not self.GetTopLevelParent().IsIconized() and \
                 not self.mixer.folded and self.mixer.refresh():
+            self.Refresh()
+        # a correction bound to one output follows the default device
+        if any(unit.data['kind'] == 'correction' for unit in self.units) and \
+                correction.get_default_guid() != self.device:
+            self.boost = None
             self.Refresh()
         self.refresher = wx.CallLater(MIXER_REFRESH, self.refresh_mixer)
 

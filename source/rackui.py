@@ -50,6 +50,7 @@ FACES = {
     'vst': ('#1d1f23', '#ff9a3d'),
     'automaster': ('#1d1f23', '#7fb8ff'),
     'custom': ('#1d1f23', '#8b8f96'),
+    'correction': ('#1d1f23', '#ff9a3d'),
 }
 
 HEADER_BAND = 30

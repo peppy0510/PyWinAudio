@@ -100,9 +100,12 @@ def get_graphic_curve(points, gains, freqs):
     return curve
 
 
-def get_unit_curve(unit, freqs):
+def get_unit_curve(unit, freqs, device=None):
     if not unit.get('on', True):
         return None
+    if unit['kind'] == 'correction':
+        import correction
+        return correction.get_unit_curve(unit, freqs, device)
     if unit['kind'] == 'parametric':
         return get_parametric_curve(unit['bands'], freqs)
     if unit['kind'] == 'graphic':
@@ -110,11 +113,11 @@ def get_unit_curve(unit, freqs):
     return None
 
 
-def get_peak_boost(units):
+def get_peak_boost(units, device=None):
     freqs = get_frequencies(240)
     total = [0.0] * len(freqs)
     for unit in units:
-        curve = get_unit_curve(unit, freqs)
+        curve = get_unit_curve(unit, freqs, device)
         if curve:
             total = [a + b for a, b in zip(total, curve)]
     return max(total) if total else 0.0

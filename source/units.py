@@ -12,6 +12,7 @@ import math
 import os
 import wx
 
+import correction
 import dsp
 import eapo
 
@@ -65,6 +66,7 @@ TITLES = {
     'preamp': 'Preamp',
     'parametric': 'Parametric EQ',
     'graphic': 'Graphic EQ',
+    'correction': 'Correction',
     'delay': 'Delay',
     'stereo': 'Stereo',
     'automaster': 'Auto Master',
@@ -72,7 +74,7 @@ TITLES = {
     'custom': 'Custom lines',
 }
 
-ADDABLE = ('preamp', 'parametric', 'graphic', 'delay', 'stereo', 'automaster', 'vst')
+ADDABLE = ('preamp', 'parametric', 'graphic', 'correction', 'delay', 'stereo', 'automaster', 'vst')
 # audiodg (LocalService) must be able to read it; builds before the plugin store went here
 OLD_AUTOMASTER_PATH = r'C:\Program Files\VSTPlugIns\PyWinAudio\PyWinAudioAutoMaster.dll'
 AUTOMASTER_FAMILY = 'PyWinAudioAutoMaster'
@@ -102,6 +104,8 @@ def make_unit(kind):
     if kind == 'graphic':
         return {'kind': kind, 'on': True, 'freqs': list(eapo.GRAPHIC_FREQUENCIES),
                 'gains': [0.0] * len(eapo.GRAPHIC_FREQUENCIES)}
+    if kind == 'correction':
+        return correction.make_unit()
     if kind == 'delay':
         return {'kind': kind, 'on': True, 'ms': 0.0, 'channel': 'all'}
     if kind == 'stereo':
@@ -358,27 +362,7 @@ class EqScreen(Control):
                             'q': 1.0, 'on': True})
 
     def draw(self, gc, accent):
-        rect = self.rect
-        draw_lcd(gc, rect)
-        inner = self.get_inner()
-
-        gc.SetPen(get_pen(gc, RACK['lcd_grid'], 1))
-        for freq in (50, 100, 200, 500, 1000, 2000, 5000, 10000):
-            x = round(self.to_x(freq)) + 0.5
-            gc.StrokeLine(x, inner.y, x, inner.y + inner.height)
-            if freq in (100, 1000, 10000):
-                draw_text(gc, get_short_hz(freq), x, inner.y + inner.height + 1, 7,
-                          RACK['lcd_text'], align='center')
-        for gain in (-12, -6, 6, 12):
-            y = round(self.to_y(gain)) + 0.5
-            gc.StrokeLine(inner.x, y, inner.x + inner.width, y)
-            draw_text(gc, f'{int(gain):+d}', inner.x - 4, y - 6, 7, RACK['lcd_text'],
-                      align='right')
-        gc.SetPen(get_pen(gc, RACK['lcd_axis'], 1))
-        y = round(self.to_y(0)) + 0.5
-        gc.StrokeLine(inner.x, y, inner.x + inner.width, y)
-        draw_text(gc, '0', inner.x - 4, y - 6, 7, RACK['lcd_text'], align='right')
-
+        inner = self.draw_grid(gc)
         gc.Clip(inner.x, inner.y, inner.width, inner.height)
         count = max(64, inner.width // 2)
         freqs = dsp.get_frequencies(count)
@@ -403,17 +387,39 @@ class EqScreen(Control):
             draw_text(gc, str(index + 1), x, y - 6, 7, RACK['lcd'] if lit else colour,
                       bold=True, align='center')
 
+    def draw_grid(self, gc):
+        draw_lcd(gc, self.rect)
+        inner = self.get_inner()
+
+        gc.SetPen(get_pen(gc, RACK['lcd_grid'], 1))
+        for freq in (50, 100, 200, 500, 1000, 2000, 5000, 10000):
+            x = round(self.to_x(freq)) + 0.5
+            gc.StrokeLine(x, inner.y, x, inner.y + inner.height)
+            if freq in (100, 1000, 10000):
+                draw_text(gc, get_short_hz(freq), x, inner.y + inner.height + 1, 7,
+                          RACK['lcd_text'], align='center')
+        for gain in (-12, -6, 6, 12):
+            y = round(self.to_y(gain)) + 0.5
+            gc.StrokeLine(inner.x, y, inner.x + inner.width, y)
+            draw_text(gc, f'{int(gain):+d}', inner.x - 4, y - 6, 7, RACK['lcd_text'],
+                      align='right')
+        gc.SetPen(get_pen(gc, RACK['lcd_axis'], 1))
+        y = round(self.to_y(0)) + 0.5
+        gc.StrokeLine(inner.x, y, inner.x + inner.width, y)
+        draw_text(gc, '0', inner.x - 4, y - 6, 7, RACK['lcd_text'], align='right')
+        return inner
+
     def get_points(self, freqs, curve):
         return [(self.to_x(freq), self.to_y(value)) for freq, value in zip(freqs, curve)]
 
-    def draw_curve(self, gc, freqs, curve, colour, width):
+    def draw_curve(self, gc, freqs, curve, colour, width, dashed=False):
         points = self.get_points(freqs, curve)
         path = gc.CreatePath()
         path.MoveToPoint(*points[0])
         for point in points[1:]:
             path.AddLineToPoint(*point)
-        gc.SetPen(gc.CreatePen(wx.GraphicsPenInfo(wx.Colour(colour)).Width(width)
-                               .Join(wx.JOIN_ROUND)))
+        info = wx.GraphicsPenInfo(wx.Colour(colour)).Width(width).Join(wx.JOIN_ROUND)
+        gc.SetPen(gc.CreatePen(info.Style(wx.PENSTYLE_SHORT_DASH) if dashed else info))
         gc.SetBrush(wx.TRANSPARENT_BRUSH)
         gc.StrokePath(path)
 
@@ -1239,6 +1245,364 @@ class VstUnit(Unit):
                       8, RACK['faint'])
 
 
+class CorrectionScreen(EqScreen):
+
+    MEASURED = RACK['dim']
+    TARGET = '#7fb8ff'
+    RESULT = '#3d9bff'
+    EMPTY = 'Import a measurement (REW, CSV) or filters (AutoEQ, REW)'
+
+    def on_down(self, point, shift):
+        pass
+
+    def on_drag(self, point, shift):
+        pass
+
+    def on_up(self, point):
+        self.pressed = False
+
+    def on_dclick(self, point):
+        pass
+
+    def draw(self, gc, accent):
+        inner = self.draw_grid(gc)
+        unit = self.unit
+        profile = unit.get_profile()
+        if not correction.has_data(profile):
+            set_font(gc, 8, RACK['lcd_text'])
+            draw_text(gc, fit_text(gc, self.EMPTY, inner.width - 12),
+                      inner.x + inner.width / 2, inner.y + inner.height / 2 - 6, 8,
+                      RACK['lcd_text'], align='center')
+            return
+        measured = profile.get('source') == 'measured'
+        gc.Clip(inner.x, inner.y, inner.width, inner.height)
+        freqs = correction.get_grid(max(64, inner.width // 2))
+        live = unit.is_live()
+        if measured:
+            limit = min(max(profile.get('limit', 300.0), dsp.LOW), dsp.HIGH)
+            base = wx.Colour(accent)
+            gc.SetPen(wx.TRANSPARENT_PEN)
+            gc.SetBrush(wx.Brush(wx.Colour(base.Red(), base.Green(), base.Blue(), 16)))
+            gc.DrawRectangle(inner.x, inner.y, self.to_x(limit) - inner.x, inner.height)
+            aligned, target, valid = correction.get_aligned(profile, freqs)
+            self.draw_curve(gc, freqs[valid], aligned[valid], self.MEASURED, 1.2)
+            self.draw_curve(gc, freqs, target, self.TARGET, 1.2, dashed=True)
+        curve = correction.get_curve(profile, freqs)
+        if measured:
+            result = aligned + curve
+            self.draw_curve(gc, freqs[valid], result[valid],
+                            self.RESULT if live else RACK['faint'], 2)
+        self.draw_curve(gc, freqs, curve, accent if live else RACK['faint'], 2)
+        gc.ResetClip()
+        self.draw_legend(gc, inner, accent, measured)
+
+    def draw_legend(self, gc, inner, accent, measured):
+        items = [('MEASURED', self.MEASURED), ('TARGET', self.TARGET),
+                 ('CORRECTION', accent), ('RESULT', self.RESULT)] if measured else \
+            [('CORRECTION', accent)]
+        x, y = inner.x + inner.width - 6, inner.y + 4
+        set_font(gc, 7, RACK['lcd_text'])
+        for label, colour in reversed(items):
+            width = gc.GetTextExtent(label)[0]
+            x -= width
+            draw_text(gc, label, x, y, 7, RACK['lcd_text'])
+            fill_rect(gc, colour, x - 14, y + 5, 10, 2)
+            x -= 26
+
+
+class ProfileSegment(Segment):
+
+    def __init__(self, unit):
+        super().__init__([], unit.get_profile_index, unit.select_profile)
+        self.unit = unit
+
+    def on_dclick(self, point):
+        index = self.get_index(point)
+        if index >= 0:
+            self.unit.rename_profile(index)
+
+
+class CorrectionUnit(Unit):
+
+    SCREEN_HEIGHT = 150
+    DEVICE_WIDTH = 210
+    PROFILE_WIDTH = 66
+    TOP_GAP = 10
+    ROW_GAP = 8
+    TARGET_WIDTH = 150
+    HEADROOM_WIDTH = 120
+    REFIT_DELAY = 80
+    NOTICE_TIME = 4000
+
+    def build(self):
+        self.notice = ''
+        self.notice_timer = None
+        self.refit_timer = None
+        self.importer = Button('Import…', self.on_import)
+        self.bypass = Button('Bypass', self.on_bypass, active=lambda: self.data.get('bypass'))
+        self.device = Button('', self.on_device)
+        self.profiles = ProfileSegment(self)
+        self.new = Button('New', self.on_new)
+        self.drop = Button('Delete', self.on_drop, confirm='Delete?')
+        self.screen = CorrectionScreen(self)
+        self.target = Segment([(key, label) for key, label, lift in correction.TARGETS],
+                              lambda: self.get_value('target'),
+                              lambda value: self.put_value('target', value))
+        self.tilt = Knob('TILT', lambda: self.get_value('tilt'),
+                         lambda value: self.put_value('tilt', round(value, 1)),
+                         -2.0, 1.0, -0.8, lambda value: f'{value:+.1f} dB/oct', step=0.1,
+                         ends=('-2', '+1'))
+        self.limit = Knob('UP TO', lambda: self.get_value('limit'),
+                          lambda value: self.put_value('limit', round(value)),
+                          50.0, 20000.0, 300.0, get_hz_text, log=True, ends=('50', '20k'))
+        self.boost = Knob('MAX BOOST', lambda: self.get_value('max_boost'),
+                          lambda value: self.put_value('max_boost', round(value, 1)),
+                          0.0, 6.0, 0.0, get_db_text, step=0.5, ends=('0', '+6'))
+        self.amount = Knob('AMOUNT', lambda: self.get_value('amount'),
+                           lambda value: self.put_value('amount', round(value, 2)),
+                           0.0, 1.0, 1.0, lambda value: f'{round(value * 100)}%', step=0.05,
+                           ends=('0', '100'))
+        self.headroom = Power(lambda: self.data.get('headroom', True), self.put_headroom)
+        self.knobs = [self.tilt, self.limit, self.boost, self.amount]
+        self.extras = [self.device, self.profiles, self.new, self.drop, self.screen,
+                       self.target, self.headroom] + self.knobs
+
+    def get_header_buttons(self):
+        return [self.importer, self.bypass]
+
+    def get_profile(self):
+        return correction.get_profile(self.data)
+
+    def get_profile_index(self):
+        self.get_profile()
+        return self.data['profile']
+
+    def get_value(self, key):
+        return self.get_profile().get(key, correction.DEFAULT_PROFILE[key])
+
+    def put_value(self, key, value):
+        profile = self.get_profile()
+        profile[key] = value
+        if profile.get('source') == 'measured':
+            self.schedule_refit()
+            self.rack.Refresh()
+        else:
+            self.changed()
+
+    def schedule_refit(self):
+        # fitting is slow; refit once the knob settles
+        if self.refit_timer is not None and self.refit_timer.IsRunning():
+            self.refit_timer.Stop()
+        self.refit_timer = wx.CallLater(self.REFIT_DELAY, self.refit)
+
+    def refit(self):
+        if not self.rack:
+            return
+        correction.update(self.get_profile())
+        self.changed()
+
+    def put_headroom(self, value):
+        self.data['headroom'] = bool(value)
+        self.changed()
+
+    def on_bypass(self):
+        self.data['bypass'] = not self.data.get('bypass')
+        self.changed()
+
+    def is_live(self):
+        return (self.data.get('on', True) and not self.data.get('bypass') and
+                correction.applies(self.data, correction.get_default_guid()))
+
+    def get_device_name(self):
+        device = self.data.get('device')
+        return device['name'] if device else 'Any output'
+
+    def get_subtitle(self):
+        if self.notice:
+            return self.notice
+        profile = self.get_profile()
+        parts = [self.get_device_name()]
+        if self.data.get('bypass'):
+            parts.append('bypassed')
+        elif not correction.has_data(profile):
+            parts.append('no data')
+        elif not correction.applies(self.data, correction.get_default_guid()):
+            parts.append('waits for its device')
+        elif profile.get('source') == 'graphic':
+            parts.append('graphic curve')
+        else:
+            count = len(correction.get_applied(profile))
+            parts.append(f'{count} band{"" if count == 1 else "s"}')
+        if profile.get('file'):
+            parts.append(profile['file'])
+        return ', '.join(parts)
+
+    def get_subtitle_tone(self):
+        return RACK['warn'] if self.notice else RACK['dim']
+
+    def show_notice(self, text):
+        self.notice = text
+        if self.notice_timer is not None and self.notice_timer.IsRunning():
+            self.notice_timer.Stop()
+        self.notice_timer = wx.CallLater(self.NOTICE_TIME, self.clear_notice)
+        self.rack.Refresh()
+
+    def clear_notice(self):
+        self.notice = ''
+        if self.rack:
+            self.rack.Refresh()
+
+    def on_import(self):
+        with wx.FileDialog(self.rack, 'Import a measurement or filters',
+                           wildcard='Measurement or filters (*.txt;*.csv;*.frd)|*.txt;*.csv;*.frd|'
+                                    'All files (*.*)|*.*',
+                           style=wx.FD_OPEN | wx.FD_FILE_MUST_EXIST) as dialog:
+            if dialog.ShowModal() != wx.ID_OK:
+                return
+            path = dialog.GetPath()
+        try:
+            data = correction.read_file(path)
+        except (OSError, ValueError) as error:
+            self.show_notice(str(error) or 'Could not read the file')
+            return
+        profile = self.get_profile()
+        profile.update({'measured': None, 'bands': [], 'freqs': [], 'gains': []})
+        profile.update(data)
+        correction.update(profile)
+        self.changed()
+
+    def on_device(self):
+        menu = wx.Menu()
+        current = (self.data.get('device') or {}).get('id')
+        choices = [None] + correction.list_outputs()
+        if current and current.lower() not in [item['id'].lower() for item in choices[1:]]:
+            choices.append(dict(self.data['device'], missing=True))
+        names = [item['name'] for item in choices[1:]]
+        for index, item in enumerate(choices):
+            if item is None:
+                label = 'Any output'
+            else:
+                label = item['name']
+                if names.count(label) > 1:
+                    label = f'{label}  {item["id"][1:5]}'
+                if item.get('missing'):
+                    label = f'{label}  (not connected)'
+            entry = menu.AppendRadioItem(wx.ID_ANY, label)
+            entry.Check(item['id'] == current if item else not current)
+            self.rack.Bind(wx.EVT_MENU, lambda event, item=item: self.put_device(item), entry)
+            if index == 0 and len(choices) > 1:
+                menu.AppendSeparator()
+        rect = self.device.rect
+        self.rack.PopupMenu(menu, wx.Point(rect.x, rect.y + rect.height - self.rack.offset))
+        menu.Destroy()
+
+    def put_device(self, item):
+        self.data['device'] = {'id': item['id'], 'name': item['name']} if item else None
+        self.changed()
+
+    def select_profile(self, index):
+        self.data['profile'] = index
+        self.changed()
+
+    def on_new(self):
+        profiles = self.data['profiles']
+        if len(profiles) >= correction.MAX_PROFILES:
+            self.show_notice(f'Up to {correction.MAX_PROFILES} profiles')
+            return
+        names = {profile['name'] for profile in profiles}
+        number = len(profiles) + 1
+        while f'Profile {number}' in names:
+            number += 1
+        profiles.append(correction.make_profile(f'Profile {number}'))
+        self.data['profile'] = len(profiles) - 1
+        self.changed()
+
+    def on_drop(self):
+        profiles = self.data['profiles']
+        if len(profiles) <= 1:
+            profiles[0] = correction.make_profile(profiles[0]['name'])
+        else:
+            profiles.pop(self.get_profile_index())
+            self.data['profile'] = min(self.data['profile'], len(profiles) - 1)
+        self.changed()
+
+    def rename_profile(self, index):
+        profile = self.data['profiles'][index]
+        name = wx.GetTextFromUser('Profile name', 'Rename profile', profile['name'],
+                                  parent=self.rack).strip()
+        if name:
+            profile['name'] = name[:16]
+            self.changed()
+
+    def get_rows(self, width):
+        body = width - 2 * PAD
+        top = self.DEVICE_WIDTH + 10 + self.PROFILE_WIDTH * len(self.data['profiles']) + 130
+        bottom = self.TARGET_WIDTH + 12 + 62 * len(self.knobs) + 12 + self.HEADROOM_WIDTH
+        return body < top, body < bottom
+
+    def get_height(self, width):
+        if self.folded:
+            return FOLDED
+        wrap_top, wrap_bottom = self.get_rows(width)
+        height = BODY_TOP + Button.HEIGHT + self.TOP_GAP + self.SCREEN_HEIGHT + 12 + KNOB_ROW
+        if wrap_top:
+            height += Button.HEIGHT + self.ROW_GAP
+        if wrap_bottom:
+            height += 24 + self.ROW_GAP
+        return height + BOTTOM
+
+    def layout_body(self, gc, body):
+        wrap_top, wrap_bottom = self.get_rows(self.rect.width)
+        profile = self.get_profile()
+        self.device.caption = f'Device: {self.get_device_name()}  \u25be'
+        width = min(self.DEVICE_WIDTH, body.width)
+        self.device.rect = wx.Rect(body.x, body.y, width, Button.HEIGHT)
+        self.profiles.options = [(index, item['name'])
+                                 for index, item in enumerate(self.data['profiles'])]
+        if wrap_top:
+            x, y = body.x, body.y + Button.HEIGHT + self.ROW_GAP
+        else:
+            x, y = body.x + width + 10, body.y
+        right = body.x + body.width
+        drop = self.drop.get_width(gc)
+        new = self.new.get_width(gc)
+        segment = min(self.PROFILE_WIDTH * len(self.data['profiles']),
+                      right - x - drop - new - 12)
+        self.profiles.rect = wx.Rect(x, y, max(40, segment), Button.HEIGHT)
+        x += self.profiles.rect.width + 6
+        self.new.rect = wx.Rect(x, y, new, Button.HEIGHT)
+        self.drop.rect = wx.Rect(x + new + 6, y, drop, Button.HEIGHT)
+        self.new.enabled = len(self.data['profiles']) < correction.MAX_PROFILES
+
+        top = y + Button.HEIGHT + self.TOP_GAP
+        self.screen.rect = wx.Rect(body.x + 1, top + 1, body.width - 2, self.SCREEN_HEIGHT)
+        y = top + self.SCREEN_HEIGHT + 12
+        self.target.rect = wx.Rect(body.x, y + (KNOB_ROW - 24) // 2, self.TARGET_WIDTH, 24)
+        if wrap_bottom:
+            self.target.rect.y = y
+            self.headroom_at = (body.x + self.TARGET_WIDTH + 16, y + 5)
+            y += 24 + self.ROW_GAP
+            place_knobs(self.knobs, wx.Rect(body.x, y, body.width, KNOB_ROW), width=62, gc=gc)
+        else:
+            x = place_knobs(self.knobs, wx.Rect(body.x + self.TARGET_WIDTH + 12, y,
+                                                body.width, KNOB_ROW), width=62)
+            self.headroom_at = (x + 8, y + KNOB_ROW // 2 - 7)
+        x, y = self.headroom_at
+        self.headroom.rect = wx.Rect(x, y, 14, 14)
+
+        measured = profile.get('source') == 'measured'
+        for control in (self.target, self.tilt, self.limit, self.boost):
+            control.enabled = measured
+        self.amount.enabled = correction.has_data(profile)
+
+    def draw_body(self, gc):
+        x, y = self.headroom_at
+        draw_text(gc, 'AUTO HEADROOM', x + 22, y - 7, 7.5, RACK['dim'], engraved=True)
+        value = correction.get_headroom(self.data)
+        text = get_db_text(-value) if self.data.get('headroom', True) else 'off'
+        draw_text(gc, text, x + 22, y + 5, 9, RACK['text'])
+
+
 class CustomUnit(Unit):
 
     def get_subtitle(self):
@@ -1268,6 +1632,7 @@ UNIT_CLASSES = {
     'stereo': StereoUnit,
     'vst': VstUnit,
     'custom': CustomUnit,
+    'correction': CorrectionUnit,
 }
 
 

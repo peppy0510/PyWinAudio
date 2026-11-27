@@ -245,11 +245,15 @@ def render_unit(unit):
         return [' '.join(parts)]
     if kind == 'custom':
         return list(unit.get('lines', ()))
+    if kind == 'correction':
+        import correction
+        return correction.render(unit)
     return []
 
 
 LABELS = {'preamp': 'Preamp', 'parametric': 'Parametric EQ', 'graphic': 'Graphic EQ',
-          'delay': 'Delay', 'stereo': 'Stereo', 'vst': 'VST plugin', 'custom': 'Custom lines'}
+          'delay': 'Delay', 'stereo': 'Stereo', 'vst': 'VST plugin', 'custom': 'Custom lines',
+          'correction': 'Correction'}
 
 
 def render(units, power=True):
