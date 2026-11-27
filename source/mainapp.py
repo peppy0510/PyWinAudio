@@ -283,7 +283,7 @@ class MainFrame(wx.Frame):
         if self.rack.state != 'linked':
             return
         # view-only changes render the same text; skip so the engine does not reload
-        text = eapo.render(self.rack.get_chain(), self.rack.power)
+        text = eapo.render(self.rack.get_chain(), self.rack.get_engine_power())
         path = os.path.join(self.rack.folder, eapo.OWN_FILE)
         if text == self.written and os.path.exists(path):
             return
@@ -560,6 +560,8 @@ class MainFrame(wx.Frame):
             self.saver.Stop()
         if self.writer is not None and self.writer.IsRunning():
             self.writer.Stop()
+        # closing during a measurement must not leave the rack off
+        self.rack.measuring = False
         self.write_rack()
         self.meters.close()
         self.rack.close()

@@ -14,6 +14,7 @@ import wx
 
 import correction
 import dsp
+import measure
 import eapo
 
 from rackui import FACES
@@ -1251,6 +1252,8 @@ class CorrectionScreen(EqScreen):
     TARGET = '#7fb8ff'
     RESULT = '#3d9bff'
     EMPTY = 'Import a measurement (REW, CSV) or filters (AutoEQ, REW)'
+    PLACE = 'Turn the volume down first. Put the microphone where you listen, then Measure'
+    MEASURING = 'Measuring. Keep the room quiet'
 
     def on_down(self, point, shift):
         pass
@@ -1267,6 +1270,9 @@ class CorrectionScreen(EqScreen):
     def draw(self, gc, accent):
         inner = self.draw_grid(gc)
         unit = self.unit
+        if unit.session is not None:
+            self.draw_takes(gc, inner, accent)
+            return
         profile = unit.get_profile()
         if not correction.has_data(profile):
             set_font(gc, 8, RACK['lcd_text'])
@@ -1296,6 +1302,29 @@ class CorrectionScreen(EqScreen):
         gc.ResetClip()
         self.draw_legend(gc, inner, accent, measured)
 
+    def draw_takes(self, gc, inner, accent):
+        session = self.unit.session
+        takes = session['takes']
+        if session['busy'] or not takes:
+            text = self.MEASURING if session['busy'] else self.PLACE
+            set_font(gc, 8, RACK['lcd_text'])
+            draw_text(gc, fit_text(gc, text, inner.width - 12), inner.x + inner.width / 2,
+                      inner.y + inner.height / 2 - 6, 8, RACK['lcd_text'], align='center')
+        if not takes:
+            return
+        grid, levels = measure.average(takes)
+        gc.Clip(inner.x, inner.y, inner.width, inner.height)
+        if len(takes) > 1:
+            for take in takes:
+                lined = measure.average([take])[1]
+                self.draw_curve(gc, grid, lined, self.MEASURED, 1)
+        self.draw_curve(gc, grid, levels, accent, 2)
+        gc.ResetClip()
+        count = len(takes)
+        label = f'{count} POSITION{"" if count == 1 else "S"}' + (', AVERAGE' if count > 1 else '')
+        draw_text(gc, label, inner.x + inner.width - 6, inner.y + 4, 7, RACK['lcd_text'],
+                  align='right')
+
     def draw_legend(self, gc, inner, accent, measured):
         items = [('MEASURED', self.MEASURED), ('TARGET', self.TARGET),
                  ('CORRECTION', accent), ('RESULT', self.RESULT)] if measured else \
@@ -1322,6 +1351,10 @@ class ProfileSegment(Segment):
             self.unit.rename_profile(index)
 
 
+MEASURE_SETTINGS = {'input': None, 'input_name': '', 'channel': 0, 'play': 'both',
+                    'level': -24.0, 'calibration': None, 'calibration_file': ''}
+
+
 class CorrectionUnit(Unit):
 
     SCREEN_HEIGHT = 150
@@ -1332,6 +1365,7 @@ class CorrectionUnit(Unit):
     TARGET_WIDTH = 150
     HEADROOM_WIDTH = 120
     REFIT_DELAY = 80
+    MEASURE_ROW = 560
     NOTICE_TIME = 4000
 
     def build(self):
@@ -1366,9 +1400,35 @@ class CorrectionUnit(Unit):
         self.knobs = [self.tilt, self.limit, self.boost, self.amount]
         self.extras = [self.device, self.profiles, self.new, self.drop, self.screen,
                        self.target, self.headroom] + self.knobs
+        self.session = None
+        self.measurer = Button('Measure…', self.on_measure_mode)
+        self.input = Button('', self.on_input)
+        self.input_channel = Segment(((0, 'In 1'), (1, 'In 2')),
+                                     lambda: self.get_setting('channel'),
+                                     lambda value: self.put_setting('channel', value))
+        self.play = Segment((('both', 'Both'), ('left', 'Left'), ('right', 'Right')),
+                            lambda: self.get_setting('play'),
+                            lambda value: self.put_setting('play', value))
+        self.calibration = Button('', self.on_calibration)
+        self.level = Knob('LEVEL', lambda: self.get_setting('level'),
+                          lambda value: self.put_setting('level', round(value)),
+                          -40.0, -6.0, -24.0, lambda value: f'{round(value)} dBFS', step=1,
+                          ends=('-40', '-6'))
+        self.start = Button('Measure', self.on_start)
+        self.undo = Button('Undo', self.on_undo)
+        self.use = Button('Use', self.on_use)
+        self.cancel = Button('Cancel', self.on_cancel)
+        self.measure_controls = [self.input, self.input_channel, self.play, self.calibration,
+                                 self.screen, self.level, self.start, self.undo, self.use,
+                                 self.cancel]
+
+    def get_body_controls(self):
+        if self.session is None:
+            return self.get_header_buttons() + self.extras
+        return self.measure_controls
 
     def get_header_buttons(self):
-        return [self.importer, self.bypass]
+        return [] if self.session is not None else [self.importer, self.measurer, self.bypass]
 
     def get_profile(self):
         return correction.get_profile(self.data)
@@ -1500,6 +1560,143 @@ class CorrectionUnit(Unit):
         self.data['device'] = {'id': item['id'], 'name': item['name']} if item else None
         self.changed()
 
+    def get_settings(self):
+        return self.data.setdefault('measure', dict(MEASURE_SETTINGS))
+
+    def get_setting(self, key):
+        return self.get_settings().get(key, MEASURE_SETTINGS[key])
+
+    def put_setting(self, key, value):
+        self.get_settings()[key] = value
+        self.changed()
+
+    def on_measure_mode(self):
+        self.session = {'takes': [], 'busy': False, 'status': '', 'warn': False}
+        self.changed()
+
+    def on_input(self):
+        menu = wx.Menu()
+        current = self.get_setting('input')
+        try:
+            inputs = measure.list_inputs()
+        except RuntimeError as error:
+            self.set_status(str(error), True)
+            return
+        choices = [None] + inputs
+        for index, item in enumerate(choices):
+            label = 'Default input' if item is None else item['name']
+            entry = menu.AppendRadioItem(wx.ID_ANY, label)
+            entry.Check(item['id'] == current if item else not current)
+            self.rack.Bind(wx.EVT_MENU, lambda event, item=item: self.put_input(item), entry)
+            if index == 0 and len(choices) > 1:
+                menu.AppendSeparator()
+        rect = self.input.rect
+        self.rack.PopupMenu(menu, wx.Point(rect.x, rect.y + rect.height - self.rack.offset))
+        menu.Destroy()
+
+    def put_input(self, item):
+        settings = self.get_settings()
+        settings['input'] = item['id'] if item else None
+        settings['input_name'] = item['name'] if item else ''
+        self.changed()
+
+    def on_calibration(self):
+        menu = wx.Menu()
+        choose = menu.Append(wx.ID_ANY, 'Choose a calibration file…')
+        self.rack.Bind(wx.EVT_MENU, lambda event: self.pick_calibration(), choose)
+        if self.get_setting('calibration'):
+            clear = menu.Append(wx.ID_ANY, 'No calibration')
+            self.rack.Bind(wx.EVT_MENU, lambda event: self.put_calibration(None, ''), clear)
+        rect = self.calibration.rect
+        self.rack.PopupMenu(menu, wx.Point(rect.x, rect.y + rect.height - self.rack.offset))
+        menu.Destroy()
+
+    def pick_calibration(self):
+        with wx.FileDialog(self.rack, 'Choose the microphone calibration file',
+                           wildcard='Calibration (*.txt;*.cal;*.csv;*.frd)|*.txt;*.cal;*.csv;*.frd|'
+                                    'All files (*.*)|*.*',
+                           style=wx.FD_OPEN | wx.FD_FILE_MUST_EXIST) as dialog:
+            if dialog.ShowModal() != wx.ID_OK:
+                return
+            path = dialog.GetPath()
+        try:
+            data = correction.read_file(path)
+        except (OSError, ValueError) as error:
+            self.set_status(str(error) or 'Could not read the file', True)
+            return
+        if data.get('source') != 'measured':
+            self.set_status('Not a calibration file: expected frequency and level columns', True)
+            return
+        self.put_calibration(data['measured'], data['file'])
+
+    def put_calibration(self, points, name):
+        settings = self.get_settings()
+        settings['calibration'] = points
+        settings['calibration_file'] = name
+        self.changed()
+
+    def set_status(self, text, warn=False):
+        if self.session is not None:
+            self.session['status'] = text
+            self.session['warn'] = warn
+        self.rack.Refresh()
+
+    def on_start(self):
+        session = self.session
+        if session is None or session['busy'] or len(session['takes']) >= measure.MAX_POSITIONS:
+            return
+        session['busy'] = True
+        self.set_status('')
+        self.rack.set_measuring(True)
+        speaker = (self.data.get('device') or {}).get('id')
+        sweep = measure.Sweep(speaker, self.get_setting('input'), self.get_setting('channel'),
+                              self.get_setting('play'), self.get_setting('level'),
+                              self.get_setting('calibration'),
+                              lambda take, error: wx.CallAfter(self.on_take, take, error))
+        sweep.start()
+
+    def on_take(self, take, error):
+        if not self.rack:
+            return
+        self.rack.set_measuring(False)
+        session = self.session
+        if session is None:
+            return
+        session['busy'] = False
+        if error:
+            self.set_status(error, True)
+            return
+        session['takes'].append((take['grid'], take['levels']))
+        text = f'Position {len(session["takes"])}: peak {take["peak"]:.0f} dBFS, ' \
+               f'noise {take["noise"]:.0f} dBFS'
+        if take['warning']:
+            text = f'{text}. {take["warning"]}'
+        self.set_status(text, bool(take['warning']))
+
+    def on_undo(self):
+        if self.session and not self.session['busy'] and self.session['takes']:
+            self.session['takes'].pop()
+            self.set_status('')
+
+    def on_use(self):
+        session = self.session
+        if session is None or session['busy'] or not session['takes']:
+            return
+        grid, levels = measure.average(session['takes'])
+        count = len(session['takes'])
+        profile = self.get_profile()
+        profile.update({'source': 'measured', 'measured': measure.to_points(grid, levels),
+                        'bands': [], 'freqs': [], 'gains': [],
+                        'file': f'measured at {count} position{"" if count == 1 else "s"}'})
+        correction.update(profile)
+        self.session = None
+        self.changed()
+
+    def on_cancel(self):
+        if self.session is not None and not self.session['busy']:
+            self.session = None
+            self.changed()
+
     def select_profile(self, index):
         self.data['profile'] = index
         self.changed()
@@ -1542,6 +1739,11 @@ class CorrectionUnit(Unit):
     def get_height(self, width):
         if self.folded:
             return FOLDED
+        if self.session is not None:
+            height = BODY_TOP + Button.HEIGHT + self.TOP_GAP + self.SCREEN_HEIGHT + 12 + KNOB_ROW
+            if width - 2 * PAD < self.MEASURE_ROW:
+                height += Button.HEIGHT + self.ROW_GAP
+            return height + BOTTOM
         wrap_top, wrap_bottom = self.get_rows(width)
         height = BODY_TOP + Button.HEIGHT + self.TOP_GAP + self.SCREEN_HEIGHT + 12 + KNOB_ROW
         if wrap_top:
@@ -1551,6 +1753,9 @@ class CorrectionUnit(Unit):
         return height + BOTTOM
 
     def layout_body(self, gc, body):
+        if self.session is not None:
+            self.layout_measure(gc, body)
+            return
         wrap_top, wrap_bottom = self.get_rows(self.rect.width)
         profile = self.get_profile()
         self.device.caption = f'Device: {self.get_device_name()}  \u25be'
@@ -1595,7 +1800,60 @@ class CorrectionUnit(Unit):
             control.enabled = measured
         self.amount.enabled = correction.has_data(profile)
 
+    def layout_measure(self, gc, body):
+        name = self.get_setting('input_name') or 'Default input'
+        self.input.caption = f'Input: {name}  \u25be'
+        calibration = self.get_setting('calibration_file')
+        self.calibration.caption = f'Calibration: {calibration or "none"}  \u25be'
+        width = min(self.DEVICE_WIDTH, body.width)
+        self.input.rect = wx.Rect(body.x, body.y, width, Button.HEIGHT)
+        x, y = body.x + width + 10, body.y
+        if body.width < self.MEASURE_ROW:
+            x, y = body.x, body.y + Button.HEIGHT + self.ROW_GAP
+        self.input_channel.rect = wx.Rect(x, y, 96, Button.HEIGHT)
+        self.play.rect = wx.Rect(x + 106, y, 144, Button.HEIGHT)
+        if body.width < self.MEASURE_ROW:
+            right = body.x + body.width
+            self.calibration.rect = wx.Rect(body.x + width + 8, body.y,
+                                            max(60, right - body.x - width - 8), Button.HEIGHT)
+        else:
+            left = x + 260
+            self.calibration.rect = wx.Rect(left, y, body.x + body.width - left, Button.HEIGHT)
+
+        top = y + Button.HEIGHT + self.TOP_GAP
+        self.screen.rect = wx.Rect(body.x + 1, top + 1, body.width - 2, self.SCREEN_HEIGHT)
+        y = top + self.SCREEN_HEIGHT + 12
+        count = len(self.session['takes'])
+        self.start.caption = 'Measuring…' if self.session['busy'] else (
+            'Measure again' if count else 'Measure')
+        x = place_knobs([self.level], wx.Rect(body.x, y, body.width, KNOB_ROW), width=62, gc=gc)
+        self.status_at = (x + 10, y + 10)
+        x += 10
+        for button in (self.start, self.undo, self.use, self.cancel):
+            width = button.get_width(gc)
+            button.rect = wx.Rect(x, y + 32, width, Button.HEIGHT)
+            x += width + 6
+
+        session = self.session
+        count = len(session['takes'])
+        busy = session['busy']
+        self.start.enabled = not busy and count < measure.MAX_POSITIONS
+        self.undo.enabled = not busy and count > 0
+        self.use.enabled = not busy and count > 0
+        self.cancel.enabled = not busy
+        for control in (self.input, self.input_channel, self.play, self.calibration, self.level):
+            control.enabled = not busy
+
     def draw_body(self, gc):
+        if self.session is not None:
+            x, y = self.status_at
+            text = self.session['status'] or (
+                f'Up to {measure.MAX_POSITIONS} positions, averaged. The rack is off while '
+                'the sweep plays')
+            set_font(gc, 8, RACK['dim'])
+            text = fit_text(gc, text, self.body.x + self.body.width - x)
+            draw_text(gc, text, x, y, 8, RACK['warn'] if self.session['warn'] else RACK['dim'])
+            return
         x, y = self.headroom_at
         draw_text(gc, 'AUTO HEADROOM', x + 22, y - 7, 7.5, RACK['dim'], engraved=True)
         value = correction.get_headroom(self.data)

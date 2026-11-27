@@ -114,6 +114,8 @@ class MasterUnit:
             return 'Not installed', RACK['warn']
         if state == 'unlinked':
             return 'Not linked. Link takes over config.txt and keeps a copy', RACK['warn']
+        if self.rack.measuring:
+            return 'Off while measuring', RACK['warn']
         if not self.rack.power:
             return 'Switched off. Sound passes through untouched', RACK['dim']
         return 'ACTIVE', RACK['dim']
@@ -123,7 +125,7 @@ class MasterUnit:
         draw_faceplate(gc, rect.x, rect.y, rect.width, rect.height, self.face, EAR, self.accent)
         left = self.power.rect.x + 22
         right = self.text_right
-        if self.rack.state == 'linked' and self.rack.power:
+        if self.rack.state == 'linked' and self.rack.get_engine_power():
             boost = self.rack.get_peak_boost() + self.rack.get_preamp()
             text = f'EQ BOOST {get_db_text(boost)}'
             width = draw_text(gc, text, right, rect.y + FOLDED / 2 - 6, 8, RACK['dim'],
@@ -311,6 +313,7 @@ class RackView(Canvas):
         self.thumb_drag = None
         self.boost = None
         self.device = None
+        self.measuring = False
         self.confirm = None
         self.meter_boxes = []
         self.bottom_space = 0
@@ -373,6 +376,14 @@ class RackView(Canvas):
 
     def set_power(self, value):
         self.power = bool(value)
+        self.on_unit_change()
+
+    def get_engine_power(self):
+        # a measurement switches the rack off without touching the saved power
+        return self.power and not self.measuring
+
+    def set_measuring(self, value):
+        self.measuring = bool(value)
         self.on_unit_change()
 
     def refresh_state(self):
