@@ -20,11 +20,13 @@
  * 같은 길이의 상자 평균으로 매끈하게 내려가 피크가 올 때 정확히 그 값에 닿는다. 풀릴 때는
  * 따로 천천히. 소리는 그만큼 늦게 나가고, 그 늦음을 initialDelay 로 알린다.
  * Drive 는 리미터 앞에서 미는 이득(0~+30 dB) — 헤드룸을 끝까지 채운다(LoudMax 의 Threshold 자리, 사용자).
- * Smooth 는 두 번째 풀림: 줄인 양의 바닥을 0.3 초로 따라가고, 마지막으로 깊어진 뒤 0.15 초를
- * 기다렸다가 초당 10 dB 로만 오른다. 빠른 풀림은 그 바닥 위로 못 올라가 꽉 민 소리의 출렁임이
- * 줄고(±0.50 → 0.30 dB, LoudMax 0.26), 큰 구간 뒤에는 2 초쯤에 걸쳐 돌아온다(LoudMax 출력 곡선
- * 실측: 0.2 초 2.4 dB, 1 초 9.7 dB, 2 초 17.6 dB). 기다림을 늘리면 출렁임은 더 줄지만 그만큼 덜 차고
- * 늦게 돌아온다(0.25 초: 0.26 dB, −0.3 dB 더 작음).
+ * Smooth 는 줄이는 길이에 따라 풀림을 달리한다. 빠른 풀림은 10 ms 라 짧은 피크 뒤에는 곧장
+ * 돌아오고(LoudMax 처럼, 옛 80 ms 는 피크마다 곡 전체가 100 ms 넘게 눌렸다 — 사용자 "천천히 반응"),
+ * 오래 줄이는 소리는 바닥이 잡는다: 줄인 양의 바닥을 30 ms 로 따라가고, 마지막으로 깊어진 뒤
+ * 0.1 초를 기다렸다가 0.3 초로(dB 에서 지수) 풀린다. 빠른 풀림은 그 바닥 위로 못 올라가 저음
+ * 지속음이 표본마다 출렁이지 않는다(60 Hz THD 1.6 % → 0, LoudMax 0.26 %). 풀림만 줄이면 바닥 없이
+ * 2.4 % 가 된다. 실곡 넷의 50 ms 출렁임은 옛 판·LoudMax 보다 작거나 같고, 1 초 큰 구간 뒤 0.5 초에
+ * 2.7 dB 남는다(옛 5.1, LoudMax 2.1). 기다림 0.05 초면 더 빨리 돌아오지만 출렁임이 LoudMax 만큼 는다.
  * Attack 은 줄이기 시작하는 길이(0.5~5 ms). 늦음은 늘 5 ms 그대로 두고 이득만 그 차이만큼 늦춰
  * 짧은 비탈도 피크에 정확히 닿는다. 5 ms 는 타격음 4 ms 앞부터 주변 소리까지 눌러 뭉개 들리고,
  * LoudMax 는 0.5 ms 앞부터만 줄인다(실측, 사용자 "LoudMax 가 더 깔끔한 느낌").
@@ -261,13 +263,14 @@ static const double BAND_OFFSET[BANDS] = {-5.0, 0.0, 0.0};
 #define PHASE_FADE 0.02
 #define MAX_LAG 512
 #define LOOKAHEAD_TIME 0.005
-#define RELEASE_TIME 0.08
+#define RELEASE_TIME 0.08      /* 초: Smooth 끔일 때 풀림 */
+#define FAST_RELEASE 0.01      /* 초: Smooth 켬일 때 풀림 — 짧은 피크 뒤에는 곧장 돌아온다 */
 #define MAX_LOOKAHEAD 1024
 #define DRIVE_HIGH 30.0
-#define SMOOTH_ATTACK 0.3      /* 초: 바닥이 깊어질 때 */
-#define SMOOTH_RATE 10.0       /* dB/초: 바닥이 풀릴 때 */
+#define SMOOTH_ATTACK 0.03     /* 초: 바닥이 깊어질 때 */
+#define SMOOTH_RELEASE 0.3     /* 초: 바닥이 풀릴 때(dB 로 지수) */
 #define ATTACK_LOW 0.0005
-#define SMOOTH_HOLD 0.15       /* 초: 마지막으로 깊어진 뒤 이만큼 기다렸다 풀린다 */
+#define SMOOTH_HOLD 0.1        /* 초: 마지막으로 깊어진 뒤 이만큼 기다렸다 풀린다 */
 
 /* ------------------------------------------------------------ 계기(공유 메모리) */
 
@@ -429,12 +432,12 @@ typedef struct {
     double held_sum;
     double release;        /* 지금 풀리고 있는 이득 */
     double floor_db;       /* Smooth 의 바닥(dB, 0 이하) */
-    double floor_coef, floor_step;
+    double floor_coef, floor_release_coef;
     int floor_hold, hold_length;
     int attack;                   /* 비탈 길이(표본), lookahead 이하 */
     float late_gain[MAX_LOOKAHEAD];  /* 비탈이 짧으면 이득을 lookahead - attack 만큼 늦춘다 */
     MeterSlot *meter;      /* 계기 칸(없으면 NULL) */
-    double release_coef;
+    double release_coef, fast_release_coef;
 } AutoMaster;
 
 static double get_speed_time(float value)
@@ -653,6 +656,7 @@ static void reset(AutoMaster *self)
     self->momentary_coef = 1.0 - exp(-1.0 / (self->rate * GATE_TIME));
     self->momentary = 0.0;
     self->release_coef = 1.0 - exp(-1.0 / (self->rate * RELEASE_TIME));
+    self->fast_release_coef = 1.0 - exp(-1.0 / (self->rate * FAST_RELEASE));
     self->stereo_coef = 1.0 - exp(-1.0 / (self->rate * STEREO_TIME));
     self->follow_coef = 1.0 - exp(-1.0 / (self->rate * STEREO_FOLLOW));
     self->left_power = self->right_power = self->mid_power = self->side_power = 0.0;
@@ -755,7 +759,7 @@ static void reset(AutoMaster *self)
     self->release = 1.0;
     self->floor_db = 0.0;
     self->floor_coef = 1.0 - exp(-1.0 / (self->rate * SMOOTH_ATTACK));
-    self->floor_step = SMOOTH_RATE / self->rate;
+    self->floor_release_coef = 1.0 - exp(-1.0 / (self->rate * SMOOTH_RELEASE));
     self->hold_length = (int)(self->rate * SMOOTH_HOLD);
     self->floor_hold = 0;
 }
@@ -1029,7 +1033,8 @@ static void process(AEffect *effect, float **inputs, float **outputs, int32_t fr
         if (minimum < self->release)
             self->release = minimum;
         else
-            self->release += (minimum - self->release) * self->release_coef;
+            self->release += (minimum - self->release) *
+                             (smooth_release ? self->fast_release_coef : self->release_coef);
         double limit_gain = self->release;
         if (smooth_release) {
             double need_db = 20.0 * log10(minimum);
@@ -1039,8 +1044,7 @@ static void process(AEffect *effect, float **inputs, float **outputs, int32_t fr
             } else if (self->floor_hold > 0)
                 self->floor_hold--;
             else
-                self->floor_db = need_db < self->floor_db + self->floor_step ? need_db
-                                 : self->floor_db + self->floor_step;
+                self->floor_db += (need_db - self->floor_db) * self->floor_release_coef;
             double floor = pow(10.0, self->floor_db / 20.0);
             if (floor < limit_gain)
                 limit_gain = floor;
