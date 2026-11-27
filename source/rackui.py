@@ -11,6 +11,7 @@ import math
 import wx
 
 from utilities import CONTROL_ACCENT
+from utilities import get_text_top
 from utilities import mix
 
 
@@ -863,9 +864,9 @@ class Segment(Control):
             colour = '#101215' if lit else (RACK['text'] if self.enabled else RACK['faint'])
             set_font(gc, 8, colour, bold=lit)
             text = fit_text(gc, caption, cell.width - 6)
-            width, height = gc.GetTextExtent(text)[:2]
+            width = gc.GetTextExtent(text)[0]
             gc.DrawText(text, cell.x + (cell.width - width) / 2,
-                        cell.y + (cell.height - height) / 2)
+                        get_text_top(get_font(8, bold=lit), cell.y, cell.height))
 
 
 def get_db_text(value):

@@ -1520,10 +1520,9 @@ class CorrectionUnit(Unit):
     def on_drop(self):
         profiles = self.data['profiles']
         if len(profiles) <= 1:
-            profiles[0] = correction.make_profile(profiles[0]['name'])
-        else:
-            profiles.pop(self.get_profile_index())
-            self.data['profile'] = min(self.data['profile'], len(profiles) - 1)
+            return
+        profiles.pop(self.get_profile_index())
+        self.data['profile'] = min(self.data['profile'], len(profiles) - 1)
         self.changed()
 
     def rename_profile(self, index):
@@ -1573,6 +1572,7 @@ class CorrectionUnit(Unit):
         self.new.rect = wx.Rect(x, y, new, Button.HEIGHT)
         self.drop.rect = wx.Rect(x + new + 6, y, drop, Button.HEIGHT)
         self.new.enabled = len(self.data['profiles']) < correction.MAX_PROFILES
+        self.drop.enabled = len(self.data['profiles']) > 1
 
         top = y + Button.HEIGHT + self.TOP_GAP
         self.screen.rect = wx.Rect(body.x + 1, top + 1, body.width - 2, self.SCREEN_HEIGHT)
