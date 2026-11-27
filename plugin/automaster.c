@@ -20,13 +20,8 @@
  * 같은 길이의 상자 평균으로 매끈하게 내려가 피크가 올 때 정확히 그 값에 닿는다. 풀릴 때는
  * 따로 천천히. 소리는 그만큼 늦게 나가고, 그 늦음을 initialDelay 로 알린다.
  * Drive 는 리미터 앞에서 미는 이득(0~+30 dB) — 헤드룸을 끝까지 채운다(LoudMax 의 Threshold 자리, 사용자).
- * Smooth 는 줄이는 길이에 따라 풀림을 달리한다. 빠른 풀림은 10 ms 라 짧은 피크 뒤에는 곧장
- * 돌아오고(LoudMax 처럼, 옛 80 ms 는 피크마다 곡 전체가 100 ms 넘게 눌렸다 — 사용자 "천천히 반응"),
- * 오래 줄이는 소리는 바닥이 잡는다: 줄인 양의 바닥을 30 ms 로 따라가고, 마지막으로 깊어진 뒤
- * 0.1 초를 기다렸다가 0.3 초로(dB 에서 지수) 풀린다. 빠른 풀림은 그 바닥 위로 못 올라가 저음
- * 지속음이 표본마다 출렁이지 않는다(60 Hz THD 1.6 % → 0, LoudMax 0.26 %). 풀림만 줄이면 바닥 없이
- * 2.4 % 가 된다. 실곡 넷의 50 ms 출렁임은 옛 판·LoudMax 보다 작거나 같고, 1 초 큰 구간 뒤 0.5 초에
- * 2.7 dB 남는다(옛 5.1, LoudMax 2.1). 기다림 0.05 초면 더 빨리 돌아오지만 출렁임이 LoudMax 만큼 는다.
+ * Smooth: 10 ms release over a floor of the reduction followed in 30 ms, held 0.1 s after the
+ * last deepening, then released in 0.3 s (in dB).
  * Attack 은 줄이기 시작하는 길이(0.5~5 ms). 늦음은 늘 5 ms 그대로 두고 이득만 그 차이만큼 늦춰
  * 짧은 비탈도 피크에 정확히 닿는다. 5 ms 는 타격음 4 ms 앞부터 주변 소리까지 눌러 뭉개 들리고,
  * LoudMax 는 0.5 ms 앞부터만 줄인다(실측, 사용자 "LoudMax 가 더 깔끔한 느낌").
@@ -263,12 +258,12 @@ static const double BAND_OFFSET[BANDS] = {-5.0, 0.0, 0.0};
 #define PHASE_FADE 0.02
 #define MAX_LAG 512
 #define LOOKAHEAD_TIME 0.005
-#define RELEASE_TIME 0.08      /* 초: Smooth 끔일 때 풀림 */
-#define FAST_RELEASE 0.01      /* 초: Smooth 켬일 때 풀림 — 짧은 피크 뒤에는 곧장 돌아온다 */
+#define RELEASE_TIME 0.08      /* s, with Smooth off */
+#define FAST_RELEASE 0.01      /* s, with Smooth on */
 #define MAX_LOOKAHEAD 1024
 #define DRIVE_HIGH 30.0
 #define SMOOTH_ATTACK 0.03     /* 초: 바닥이 깊어질 때 */
-#define SMOOTH_RELEASE 0.3     /* 초: 바닥이 풀릴 때(dB 로 지수) */
+#define SMOOTH_RELEASE 0.3     /* s, while the floor releases (in dB) */
 #define ATTACK_LOW 0.0005
 #define SMOOTH_HOLD 0.1        /* 초: 마지막으로 깊어진 뒤 이만큼 기다렸다 풀린다 */
 
@@ -791,6 +786,7 @@ static void process(AEffect *effect, float **inputs, float **outputs, int32_t fr
     double ceiling = pow(10.0, get_ceiling(self) / 20.0);
     double drive = limit ? pow(10.0, get_drive(self) / 20.0) : 1.0;
     int smooth_release = limit && is_on(self->params[P_SMOOTH]);
+    double release_coef = smooth_release ? self->fast_release_coef : self->release_coef;
     double time = get_speed_time(self->params[P_SPEED]);
     /* 올릴 때는 정한 빠르기, 내릴 때는 세 배 빠르게 — 갑자기 커지는 소리를 오래 두지 않는다. */
     double up = 1.0 - exp(-1.0 / (self->rate * time));
@@ -1033,8 +1029,7 @@ static void process(AEffect *effect, float **inputs, float **outputs, int32_t fr
         if (minimum < self->release)
             self->release = minimum;
         else
-            self->release += (minimum - self->release) *
-                             (smooth_release ? self->fast_release_coef : self->release_coef);
+            self->release += (minimum - self->release) * release_coef;
         double limit_gain = self->release;
         if (smooth_release) {
             double need_db = 20.0 * log10(minimum);
