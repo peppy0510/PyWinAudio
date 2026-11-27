@@ -140,7 +140,7 @@ def list_inputs():
             if result >= 0:
                 ctypes.windll.ole32.CoUninitialize()
 
-    thread = threading.Thread(target=read, daemon=True)
+    thread = threading.Thread(target=read, name='measure-inputs', daemon=True)
     thread.start()
     thread.join(LIST_TIMEOUT)
     if 'error' in found:
@@ -151,7 +151,7 @@ def list_inputs():
 class Sweep(threading.Thread):
 
     def __init__(self, speaker, microphone, channel, play, level, calibration, done):
-        super().__init__(daemon=True)
+        super().__init__(name='measure-sweep', daemon=True)
         self.speaker = speaker
         self.microphone = microphone
         self.channel = channel
@@ -204,7 +204,8 @@ class Sweep(threading.Thread):
             signal[:, 1] = sweep
         total = int((PREROLL + SWEEP_SECONDS + TAIL) * RATE)
         channels = min(2, microphone.channels)
-        player = threading.Thread(target=self.play_sweep, args=(speaker, signal), daemon=True)
+        player = threading.Thread(target=self.play_sweep, args=(speaker, signal),
+                                  name='measure-play', daemon=True)
         time.sleep(SETTLE)
         with microphone.recorder(samplerate=RATE, channels=channels) as recorder:
             recorder.record(numframes=None)

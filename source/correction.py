@@ -15,6 +15,10 @@ import time
 import numpy
 
 import dsp
+import eapo
+
+from mixer import MULTIMEDIA
+from mixer import RENDER
 
 
 MAX_BANDS = 10
@@ -26,6 +30,8 @@ STOP_ERROR = 0.75
 REFERENCE = (500.0, 2000.0)
 TAPER_OCTAVES = 0.5
 SHELF_FREQ = 120.0
+DEVICE_ACTIVE = 1
+CACHE_SECONDS = 1.0
 
 # bass lift of the target in dB
 TARGETS = (('flat', 'Flat', 0.0), ('room', 'Room', 3.0), ('warm', 'Warm', 6.0))
@@ -33,6 +39,8 @@ TARGETS = (('flat', 'Flat', 0.0), ('room', 'Room', 3.0), ('warm', 'Warm', 6.0))
 DEFAULT_PROFILE = {'name': 'Profile 1', 'source': '', 'file': '', 'measured': None,
                    'bands': [], 'freqs': [], 'gains': [], 'target': 'room', 'tilt': -0.8,
                    'limit': 300.0, 'max_boost': 0.0, 'amount': 1.0}
+
+DEFAULT_DEVICE = {'at': 0.0, 'id': None, 'enumerator': None}
 
 COMMAND = re.compile(r'^\s*(filter\s*\d*|preamp|graphiceq)\s*:', re.IGNORECASE)
 
@@ -82,7 +90,6 @@ def parse_text(text, name=''):
 
 
 def parse_filters(text, name):
-    import eapo
     units = eapo.parse(text)
     bands = [dict(band) for unit in units if unit['kind'] == 'parametric'
              for band in unit['bands'] if band.get('on', True)]
@@ -302,7 +309,6 @@ def applies(unit, device):
 
 
 def render(unit):
-    import eapo
     if unit.get('bypass'):
         return []
     profile = get_profile(unit)
@@ -323,14 +329,6 @@ def render(unit):
     if bound:
         lines = [f'Device: {bound}'] + lines + ['Device: all']
     return lines
-
-
-RENDER = 0
-MULTIMEDIA = 1
-DEVICE_ACTIVE = 1
-CACHE_SECONDS = 1.0
-
-DEFAULT_DEVICE = {'at': 0.0, 'id': None, 'enumerator': None}
 
 
 def get_guid(device_id):

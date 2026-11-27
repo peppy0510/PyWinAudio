@@ -14,8 +14,8 @@ import wx
 
 import correction
 import dsp
-import measure
 import eapo
+import measure
 
 from rackui import FACES
 from rackui import HEADER_BAND
