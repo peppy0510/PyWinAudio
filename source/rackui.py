@@ -10,6 +10,8 @@ email: peppy0510@hotmail.com
 import math
 import wx
 
+from controls import SELECTION_ALPHA
+from controls import parse_number
 from utilities import CONTROL_ACCENT
 from utilities import get_text_top
 from utilities import mix
@@ -57,6 +59,8 @@ FACES = {
 HEADER_BAND = 30
 TITLE_SIZE = 9
 KNOB_RADIUS = 14
+VALUE_SIZE = 7.5
+CLICK_SLOP = 4
 LABEL_HEIGHT = 11
 LABEL_GAP = 8
 KNOB_SWEEP = math.radians(270)
@@ -395,6 +399,9 @@ class Control:
     def on_dclick(self, point):
         pass
 
+    def get_cursor(self, point):
+        return self.cursor
+
     def draw(self, gc, accent):
         pass
 
@@ -404,7 +411,7 @@ class Knob(Control):
     cursor = wx.CURSOR_SIZENS
 
     def __init__(self, label, get, put, low, high, default, text, log=False,
-                 bipolar=False, step=None, ends=None):
+                 bipolar=False, step=None, ends=None, scale=1.0, typed=None):
         super().__init__()
         self.ends = ends
         self.label = label
@@ -416,7 +423,13 @@ class Knob(Control):
         self.log = log
         self.bipolar = bipolar
         self.step = step
+        # the typed number is the value times scale; typed instead maps the shown number back
+        self.scale = scale
+        self.typed = typed
         self.origin = None
+        self.moved = False
+        self.entry = None
+        self.entry_geometry = (0, [])
 
     # callable: true draws the knob dimmed while its switch is off
     inactive = None
@@ -437,9 +450,48 @@ class Knob(Control):
             value = round(value / self.step) * self.step
         return value
 
+    def get_centre_y(self):
+        radius = min(self.rect.width / 2 - 4, KNOB_RADIUS)
+        return self.rect.y + LABEL_HEIGHT + LABEL_GAP + radius + 4.5
+
+    def get_value_rect(self):
+        # from under the knob body to the bottom of the control, wider than the digits
+        radius = min(self.rect.width / 2 - 4, KNOB_RADIUS)
+        top = round(self.get_centre_y() + radius)
+        return wx.Rect(self.rect.x, top, self.rect.width, self.rect.bottom + 1 - top)
+
+    def can_type(self):
+        if not self.enabled:
+            return False
+        if self.typed is not None:
+            return parse_number(self.text(self.get())) is not None
+        return self.scale is not None
+
+    def get_cursor(self, point):
+        if self.can_type() and self.get_value_rect().Contains(point):
+            return wx.CURSOR_IBEAM
+        return self.cursor
+
+    def get_entry_text(self):
+        if self.typed is not None:
+            return f'{parse_number(self.text(self.get())):g}'
+        return f'{round(self.get() * self.scale, 2):g}'
+
+    def put_typed(self, number):
+        if self.typed is not None:
+            value = self.typed(number)
+            if value is not None:
+                self.put(value)
+            return
+        value = min(max(number / self.scale, self.low), self.high)
+        if self.step:
+            value = round(value / self.step) * self.step
+        self.put(value)
+
     def on_down(self, point, shift):
         super().on_down(point, shift)
         self.origin = (point.y, self.to_ratio(self.get()), shift)
+        self.moved = False
 
     def on_drag(self, point, shift):
         if self.origin is None:
@@ -449,6 +501,13 @@ class Knob(Control):
         if shift != fine:
             self.origin = (point.y, self.to_ratio(self.get()), shift)
             return
+        # a hand shakes a pixel or two while clicking; that is not a drag yet
+        if not self.moved:
+            if abs(point.y - top) < CLICK_SLOP:
+                return
+            self.moved = True
+            top += CLICK_SLOP if point.y > top else -CLICK_SLOP
+            self.origin = (top, ratio, fine)
         span = DRAG_RANGE * (FINE if shift else 1)
         self.put(self.from_ratio(ratio + (top - point.y) / span))
 
@@ -486,7 +545,7 @@ class Knob(Control):
         label, size = fit_label(gc, self.label, rect.width - 2)
         draw_text(gc, label, cx, rect.y + (LABEL_SIZE - size), size, RACK['faint'] if idle else RACK['dim'],
                   align='center', engraved=True)
-        cy = rect.y + LABEL_HEIGHT + LABEL_GAP + radius + 4.5
+        cy = self.get_centre_y()
 
         ratio = self.to_ratio(self.get()) if self.enabled else 0.0
         track = radius + 3
@@ -519,9 +578,35 @@ class Knob(Control):
                 y = cy + math.sin(angle) * (track + 2)
                 draw_text(gc, text, x + (-1 if align == 'right' else 1), y - 3, 6, RACK['faint'],
                           align=align)
+        if self.entry is not None:
+            self.draw_entry(gc, cx, cy + radius + 4, accent)
+            return
         value = self.text(self.get()) if self.enabled else '—'
-        draw_text(gc, value, cx, cy + radius + 4, 7.5,
+        draw_text(gc, value, cx, cy + radius + 4, VALUE_SIZE,
                   RACK['text'] if self.enabled and not idle else RACK['faint'], align='center')
+
+    def draw_entry(self, gc, cx, top, accent):
+        # NumberEntry.draw_entry paints in the window theme; the rack stays dark in both
+        text = self.entry['text']
+        set_font(gc, VALUE_SIZE, RACK['text'])
+        width = gc.GetTextExtent(text)[0] if text else 0
+        height = gc.GetTextExtent('0')[1]
+        origin = cx - width / 2
+        offsets = gc.GetPartialTextExtents(text) if text else []
+        self.entry_geometry = (origin, offsets)
+
+        def at(index):
+            return origin + (offsets[index - 1] if index else 0)
+        low, high = sorted((self.entry['anchor'], self.entry['caret']))
+        if low < high:
+            tone = wx.Colour(accent)
+            gc.SetPen(wx.TRANSPARENT_PEN)
+            gc.SetBrush(wx.Brush(wx.Colour(tone.Red(), tone.Green(), tone.Blue(),
+                                           SELECTION_ALPHA)))
+            gc.DrawRectangle(at(low), top - 1, at(high) - at(low), height + 2)
+        if text:
+            gc.DrawText(text, origin, top)
+        fill_rect(gc, RACK['text'], round(at(self.entry['caret'])), top - 1, 1, height + 2)
 
 
 class Switch(Control):

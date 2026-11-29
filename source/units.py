@@ -46,6 +46,7 @@ from rackui import get_hz_text
 from rackui import get_short_hz
 from rackui import mix
 from rackui import set_font
+from controls import parse_number
 from utilities import get_ink_span
 from utilities import round_half_up
 
@@ -64,6 +65,8 @@ TIGHT_PAD = 6
 TIGHT_TOP = TIGHT_PAD - 1
 KNOB_ROW = 62
 KNOB_TOP = 4
+# halvings of 0..1 when a typed number is looked up on a plugin
+SEARCH_STEPS = 24
 
 TITLES = {
     'preamp': 'Preamp',
@@ -723,10 +726,12 @@ class StereoUnit(Unit):
     def build(self):
         self.balance = Knob('BALANCE', lambda: self.data['balance'],
                             lambda value: self.put('balance', round(value, 2)),
-                            -1.0, 1.0, 0.0, get_balance_text, bipolar=True, ends=('L', 'R'))
+                            -1.0, 1.0, 0.0, get_balance_text, bipolar=True, ends=('L', 'R'),
+                            scale=100.0)
         self.width = Knob('WIDTH', lambda: self.data['width'],
                           lambda value: self.put('width', round(value, 2)),
-                          0.0, 2.0, 1.0, get_width_text, bipolar=True, ends=('0', '200'))
+                          0.0, 2.0, 1.0, get_width_text, bipolar=True, ends=('0', '200'),
+                          scale=100.0)
         self.swap = Button('Swap L/R', lambda: self.put('swap', not self.data.get('swap')),
                            active=lambda: bool(self.data.get('swap')))
         self.extras = [self.balance, self.width, self.swap]
@@ -804,7 +809,8 @@ class VstUnit(Unit):
                 lambda index=index: self.data['params'][index][1],
                 lambda value, index=index: self.put_param(index, value),
                 0.0, 1.0, lambda index=index: self.get_default(index),
-                lambda value, index=index: self.get_display(index, value)))
+                lambda value, index=index: self.get_display(index, value), scale=None,
+                typed=lambda number, index=index: self.find_value(index, number)))
         self.visible = []
         self.extras = [self.edit, self.choose]
 
@@ -864,6 +870,36 @@ class VstUnit(Unit):
         if index < len(display) and display[index]:
             return display[index]
         return f'{round(value * 100)}%'
+
+    def find_value(self, index, number):
+        # a plugin only shows its current value: try values on the app's copy (the engine
+        # runs its own) and put the original back
+        plugin = self.ensure_plugin()
+        if plugin is None or index >= plugin.count:
+            return None
+        original = plugin.get_value(index)
+
+        def show(value):
+            plugin.set_value(index, value)
+            return parse_number(plugin.get_display(index))
+        try:
+            low, high = show(0.0), show(1.0)
+            if low is None or high is None or low == high:
+                return None
+            rising = high > low
+            bottom, top = 0.0, 1.0
+            for _ in range(SEARCH_STEPS):
+                middle = (bottom + top) / 2
+                shown = show(middle)
+                if shown is None:
+                    return None
+                if (shown < number) == rising:
+                    bottom = middle
+                else:
+                    top = middle
+            return min((bottom, top), key=lambda value: abs(show(value) - number))
+        finally:
+            plugin.set_value(index, original)
 
     def ensure_plugin(self):
         if self.plugin is not None:
@@ -1399,7 +1435,7 @@ class CorrectionUnit(Unit):
         self.amount = Knob('AMOUNT', lambda: self.get_value('amount'),
                            lambda value: self.put_value('amount', round(value, 2)),
                            0.0, 1.0, 1.0, lambda value: f'{round(value * 100)}%', step=0.05,
-                           ends=('0', '100'))
+                           ends=('0', '100'), scale=100.0)
         self.headroom = Power(lambda: self.data.get('headroom', True), self.put_headroom)
         self.knobs = [self.tilt, self.limit, self.boost, self.amount]
         self.extras = [self.device, self.profiles, self.new, self.drop, self.screen,

@@ -16,9 +16,11 @@ import threading
 import time
 import wx
 
+from controls import NumberEntry
 from rackui import FACES
 from rackui import RACK
 from rackui import Button
+from rackui import Knob
 from rackui import Power
 from rackui import Segment
 from rackui import draw_faceplate
@@ -285,7 +287,7 @@ class Pacer(threading.Thread):
                     return
 
 
-class RackView(Canvas):
+class RackView(NumberEntry, Canvas):
 
     def __init__(self, parent, theme, chain, power, on_change, mixer=None):
         super().__init__(parent, theme)
@@ -315,6 +317,7 @@ class RackView(Canvas):
         self.device = None
         self.measuring = False
         self.confirm = None
+        self.typing = None
         self.meter_boxes = []
         self.bottom_space = 0
         self.meters_y = 0
@@ -342,6 +345,7 @@ class RackView(Canvas):
         self.Bind(wx.EVT_LEAVE_WINDOW, self.on_leave)
         self.Bind(wx.EVT_MOUSEWHEEL, self.on_wheel)
         self.Bind(wx.EVT_MOUSE_CAPTURE_LOST, self.on_capture_lost)
+        self.bind_entry()
         self.Bind(wx.EVT_SIZE, lambda event: (self.clamp(), event.Skip()))
 
     def get_chain(self):
@@ -737,13 +741,32 @@ class RackView(Canvas):
             changed = True
         if isinstance(control, Segment) and control.track(point):
             changed = True
-        cursor = control.cursor if control is not None else wx.CURSOR_ARROW
+        cursor = control.get_cursor(point) if control is not None else wx.CURSOR_ARROW
         self.SetCursor(wx.Cursor(cursor))
         tip = control.tip if control is not None else self.get_clipped_text(point)
         if tip != (self.GetToolTipText() or ''):
             self.SetToolTip(tip or None)
         if changed:
             self.Refresh()
+
+    @property
+    def entry_geometry(self):
+        return self.typing.entry_geometry if self.typing is not None else (0, [])
+
+    def start_typing(self, knob):
+        self.end_entry(True)
+        self.typing = knob
+        self.start_entry(knob.get_entry_text())
+        knob.entry = self.entry
+
+    def finish_edit(self, value):
+        knob, self.typing = self.typing, None
+        if knob is None:
+            return
+        knob.entry = None
+        if value is not None:
+            knob.put_typed(value)
+        self.Refresh()
 
     def on_down(self, event):
         position = event.GetPosition()
@@ -753,6 +776,11 @@ class RackView(Canvas):
             self.Refresh()
             return
         point = self.to_rack(position)
+        if self.typing is not None:
+            if self.typing.get_value_rect().Contains(point):
+                self.place_caret(point.x, event.ShiftDown())
+                return
+            self.end_entry(True)
         control = self.find(point)
         if self.confirm is not None and control not in self.confirm.get_controls():
             self.cancel_remove()
@@ -767,6 +795,9 @@ class RackView(Canvas):
 
     def on_dclick(self, event):
         point = self.to_rack(event.GetPosition())
+        if self.typing is not None and self.typing.get_value_rect().Contains(point):
+            self.select_entry(0, len(self.entry['text']))
+            return
         control = self.find(point)
         if control is None:
             return
@@ -789,7 +820,12 @@ class RackView(Canvas):
             return
         control, self.active = self.active, None
         if control is not None:
-            control.on_up(self.to_rack(event.GetPosition()))
+            point = self.to_rack(event.GetPosition())
+            control.on_up(point)
+            # a click on the value without a drag types it
+            if (isinstance(control, Knob) and control.can_type() and not control.moved
+                    and control.get_value_rect().Contains(point)):
+                self.start_typing(control)
             self.Refresh()
 
     def on_motion(self, event):
