@@ -1597,7 +1597,8 @@ class ButtonCard(ActionCard):
             return super().draw_control(gc, width, height)
         theme = self.theme
         rect = self.get_control_rect(width, height)
-        fill = shade(theme['control'], 0.85) if theme['titlebar_dark'] else theme['band']
+        dark = shade(theme['control'], 0.85).GetAsString(wx.C2S_HTML_SYNTAX)
+        fill = dark if theme['titlebar_dark'] else theme['band']
         gc.SetPen(get_pen(gc, theme['rim']))
         gc.SetBrush(wx.Brush(wx.Colour(fill)))
         gc.DrawRoundedRectangle(rect.x + 0.5, rect.y + 0.5, rect.width - 1, rect.height - 1,
