@@ -5,19 +5,19 @@
 
 [Setup]
 AppName="PyWinAudio"
-AppVerName="PyWinAudio 0.1.0"
+AppVerName="PyWinAudio 0.2.0"
 DefaultDirName="{autopf}\PyWinAudio"
 DefaultGroupName="PyWinAudio"
-AppVersion="0.1.0"
+AppVersion="0.2.0"
 AppCopyright="Taehong Kim"
 AppPublisher="Taehong Kim"
 UninstallDisplayIcon="{app}\PyWinAudio.exe"
 Compression=lzma2/max
 SolidCompression=yes
 OutputDir=".dist"
-OutputBaseFilename="PyWinAudio-0.1.0-Setup"
-; VersionInfoVersion="0.1.0"
-VersionInfoProductVersion="0.1.0"
+OutputBaseFilename="PyWinAudio-0.2.0-Setup"
+; VersionInfoVersion="0.2.0"
+VersionInfoProductVersion="0.2.0"
 VersionInfoCompany="Taehong Kim"
 VersionInfoCopyright="Taehong Kim"
 ArchitecturesInstallIn64BitMode="x64compatible"

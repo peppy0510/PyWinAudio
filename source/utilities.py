@@ -20,7 +20,7 @@ from ctypes import wintypes
 
 
 APP_NAME = 'PyWinAudio'
-APP_VERSION = '0.1.0'
+APP_VERSION = '0.2.0'
 APP_AUTHOR = 'Taehong Kim'
 APP_EMAIL = 'peppy0510@hotmail.com'
 APP_HOME = 'https://github.com/peppy0510/PyWinAudio'
