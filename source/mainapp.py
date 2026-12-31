@@ -154,6 +154,8 @@ class MainFrame(wx.Frame):
         self.Bind(wx.EVT_MAXIMIZE, self.on_maximize)
         self.Bind(wx.EVT_CHAR_HOOK, self.on_char)
         self.Bind(wx.EVT_CLOSE, self.on_close)
+        # only the app hears this; hiding in the tray would hold the sign-out up
+        wx.GetApp().Bind(wx.EVT_QUERY_END_SESSION, self.on_end_session)
         self.timer.Start(HOVER_INTERVAL)
         self.restore_rect(settings)
         self.ready = True
@@ -367,6 +369,10 @@ class MainFrame(wx.Frame):
     def quit(self):
         self.quitting = True
         self.Close(True)
+
+    def on_end_session(self, event):
+        self.quitting = True
+        event.Skip()
 
     def show_window(self):
         if self.IsIconized():
