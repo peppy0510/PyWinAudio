@@ -2,6 +2,7 @@
 
 * Hardware style rack for Equalizer APO. Sound passes through the devices from top to bottom.
 * Preamp, parametric EQ, graphic EQ, delay, stereo, Auto Master and VST2 plugins.
+* Correction evens out one output device: import AutoEQ or REW filters, or a measurement that peak filters are fitted to, toward a flat, room or warm target.
 * Auto Master's Loudness and Stereo chips turn a whole stage off and back on, keeping the switches that were on.
 * Analyzer with meters, spectrum, scope and spectrogram.
 * Mixer for the output and app volumes.
