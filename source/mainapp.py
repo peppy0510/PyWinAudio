@@ -15,6 +15,7 @@ import wx
 import wx.adv
 
 import eapo
+import rootcerts  # noqa # https on a Windows just installed
 
 from meterview import FPS
 from meterview import MeterView
