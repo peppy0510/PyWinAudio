@@ -32,7 +32,9 @@ Source: "plugin\.build\PyWinAudioAutoMaster.dll"; DestDir: "{commonappdata}\PyWi
 [Run]
 ; the engine runs as LOCAL SERVICE; as in plugin\install.ps1
 Filename: "{win}\System32\icacls.exe"; Parameters: """{commonappdata}\PyWinAudio\vstplugins"" /grant *S-1-5-19:(OI)(CI)RX"; Flags: runhidden
-Filename: "{app}\PyWinAudio.exe"; Description: "Launch PyWinAudio"; Flags: nowait postinstall skipifsilent
+; Explorer starts it with a clean environment. After an in-app update Setup has the one of the
+; old copy, and a onefile exe would look for that copy's files. makebuild.py renames {win}\name.exe
+Filename: "{%WINDIR}\explorer.exe"; Parameters: """{app}\PyWinAudio.exe"""; Description: "Launch PyWinAudio"; Flags: nowait postinstall skipifsilent
 
 [Icons]
 Name: "{group}\PyWinAudio"; Filename: "{app}\PyWinAudio.exe"
